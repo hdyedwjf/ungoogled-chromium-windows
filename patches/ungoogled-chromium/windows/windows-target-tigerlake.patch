@@ -12,3 +12,20 @@
 +        cflags += [ "-msse3" ]
 +      }
      }
+ 
+     # Enable ANSI escape codes if something emulating them is around (cmd.exe
+     # doesn't understand ANSI escape codes by default). Make sure to not enable
+     # this if remoteexec is in use, because this will lower cache hits.
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -968,6 +968,10 @@ config("compiler") {
+ 
+   # Rust compiler flags setup.
+   # ---------------------------
++  if (is_win && current_cpu == "x64") {
++    rustflags += [ "-Ctarget-cpu=tigerlake" ]
++  }
++
+   rustflags += [
+     # By default Rust passes `-nodefaultlibs` to the linker, however this
+     # conflicts with our `--unwind=none` flag for Android dylibs, as the latter
