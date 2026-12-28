@@ -1,0 +1,40 @@
+name: build-custom-x64
+on:
+  workflow_dispatch:
+    inputs:
+      cpu_target:
+        description: 'x86-64 microarchitecture (-march / Rust target-cpu)'
+        required: true
+        default: 'tigerlake'
+        type: choice
+        options:
+          - tigerlake
+          - ivybridge
+          - alderlake
+          - znver4
+          - x86-64-v4
+          - x86-64-v3
+          - x86-64-v2
+          - baseline
+      runner:
+        description: >-
+          Runner label. Host build tools stay on baseline x86-64, so a
+          GitHub-hosted windows-2022 runner can build any target; set this to
+          a self-hosted runner label if preferred.
+        required: false
+        default: 'windows-2022'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-custom-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      cpu_target: ${{ inputs.cpu_target }}
+      runs_on: ${{ inputs.runner }}

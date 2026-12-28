@@ -1,0 +1,94 @@
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -968,6 +968,11 @@ config("compiler") {
+ 
+   # Rust compiler flags setup.
+   # ---------------------------
++  if (is_win && current_cpu == "x64" && chrome_cpu_target != "" &&
++      is_a_target_toolchain && !toolchain_for_rust_host_build_tools) {
++    rustflags += [ "-Ctarget-cpu=$chrome_cpu_target" ]
++  }
++
+   rustflags += [
+     # By default Rust passes `-nodefaultlibs` to the linker, however this
+     # conflicts with our `--unwind=none` flag for Android dylibs, as the latter
+--- a/build/config/compiler/compiler.gni
++++ b/build/config/compiler/compiler.gni
+@@ -27,6 +27,10 @@ if (is_apple) {
+ }
+ 
+ declare_args() {
++  # Optional x86-64 microarchitecture for target C/C++ and Rust code.
++  # Host toolchains override this to keep build-time tools on baseline x86-64.
++  chrome_cpu_target = ""
++
+   if (!is_win && !is_mac && !is_ios) {
+     # Link using a non-lld linker (e.g., mold or wild). See https://crbug.com/40208899
+     experimental_linker_path = ""
+--- a/build/config/win/BUILD.gn
++++ b/build/config/win/BUILD.gn
+@@ -120,7 +120,12 @@ config("compiler") {
+     # microarchitecture. MSVC only supports a subset of architectures, and the
+     # next step after SSE2 will be AVX.
+     if (current_cpu == "x86" || current_cpu == "x64") {
+-      cflags += [ "-msse3" ]
++      if (current_cpu == "x64" && chrome_cpu_target != "" &&
++          is_a_target_toolchain && !toolchain_for_rust_host_build_tools) {
++        cflags += [ "-march=$chrome_cpu_target" ]
++      } else {
++        cflags += [ "-msse3" ]
++      }
+     }
+ 
+     # Enable ANSI escape codes if something emulating them is around (cmd.exe
+--- a/build/toolchain/win/BUILD.gn
++++ b/build/toolchain/win/BUILD.gn
+@@ -35,8 +35,22 @@ if (target_cpu == "x86" || target_cpu == "x64") {
+     toolchain_arch = "x86"
+   }
+ 
++  # On x64 builds this toolchain is also the host toolchain. Keep tools built
++  # with it on baseline x86-64 so they can run on any build machine.
+   win_toolchains("x64") {
+     toolchain_arch = "x64"
++    toolchain_args = {
++      chrome_cpu_target = ""
++    }
++  }
++
++  if (target_cpu == "x64") {
++    # Default target toolchain for a custom x86-64 microarchitecture. It
++    # inherits chrome_cpu_target from args.gn, while win_clang_x64 above
++    # overrides it to an empty string for host tools.
++    win_toolchains("x64_cpu_target") {
++      toolchain_arch = "x64"
++    }
+   }
+ }
+ 
+@@ -45,8 +59,12 @@ if (target_cpu == "arm64") {
+     toolchain_arch = "arm64"
+   }
+ 
++  # This x64 toolchain is only used for host tools.
+   win_toolchains("x64") {
+     toolchain_arch = "x64"
++    toolchain_args = {
++      chrome_cpu_target = ""
++    }
+   }
+ }
+ 
+--- a/build/toolchain/win/toolchain.gni
++++ b/build/toolchain/win/toolchain.gni
+@@ -711,6 +711,10 @@ template("msvc_rust_host_build_tools_toolchain") {
+       forward_variables_from(invoker.toolchain_args, "*")
+       toolchain_for_rust_host_build_tools = true
+ 
++      # Build scripts and proc macros execute on the build machine, so never
++      # tune them to the target microarchitecture.
++      chrome_cpu_target = ""
++
+       # The host build tools are static release builds to make the Chromium
+       # build faster. They do not need PGO etc, so no official builds.
+       is_debug = false

@@ -15,6 +15,7 @@ if sys.version_info.major < 3:
 import argparse
 import os
 import platform
+import re
 from pathlib import Path
 import shutil
 
@@ -45,6 +46,28 @@ def _get_target_cpu(build_outputs):
     assert _cached_target_cpu
     return _cached_target_cpu
 
+_cached_cpu_target = None
+
+def _get_cpu_target(build_outputs):
+    global _cached_cpu_target
+    if _cached_cpu_target is None:
+        _cached_cpu_target = ''
+        with open(build_outputs / 'args.gn', 'r', encoding=ENCODING) as f:
+            for line in f:
+                match = re.match(r'\s*chrome_cpu_target\s*=\s*"([^"]*)"', line)
+                if match:
+                    _cached_cpu_target = match.group(1)
+                    break
+    return _cached_cpu_target
+
+def _get_arch_tag(build_outputs):
+    arch = _get_target_cpu(build_outputs)
+    cpu_target = _get_cpu_target(build_outputs)
+    if cpu_target:
+        cpu_target = re.sub(r'[^A-Za-z0-9._-]+', '_', cpu_target)
+        arch = '{}_{}'.format(arch, cpu_target)
+    return arch
+
 def main():
     """Entrypoint"""
 
@@ -61,10 +84,12 @@ def main():
 
     build_outputs = Path('build/src/out/Default')
 
+    arch_tag = _get_arch_tag(build_outputs)
+
     shutil.copyfile('build/src/out/Default/mini_installer.exe',
         'build/ungoogled-chromium_{}-{}.{}_installer_{}.exe'.format(
             get_chromium_version(), _get_release_revision(),
-            _get_packaging_revision(), _get_target_cpu(build_outputs)))
+            _get_packaging_revision(), arch_tag))
 
     timestamp = None
     try:
@@ -75,7 +100,7 @@ def main():
 
     output = Path('build/ungoogled-chromium_{}-{}.{}_windows_{}.zip'.format(
         get_chromium_version(), _get_release_revision(),
-        _get_packaging_revision(), _get_target_cpu(build_outputs)))
+        _get_packaging_revision(), arch_tag))
 
     excluded_files = set([
         Path('mini_installer.exe'),

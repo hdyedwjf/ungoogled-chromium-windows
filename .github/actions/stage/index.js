@@ -13,14 +13,17 @@ async function run() {
     const from_artifact = core.getBooleanInput('from_artifact', {required: true});
     const x86 = core.getBooleanInput('x86', {required: false})
     const arm = core.getBooleanInput('arm', {required: false})
-    console.log(`finished: ${finished}, artifact: ${from_artifact}`);
+    const cpuTargetInput = core.getInput('cpu_target', {required: false}).trim();
+    const cpuTarget = cpuTargetInput.toLowerCase() === 'baseline' ? '' : cpuTargetInput;
+    const cpuSuffix = cpuTarget ? `-${cpuTarget.replace(/[^A-Za-z0-9._-]+/g, '-')}` : '';
+    console.log(`finished: ${finished}, artifact: ${from_artifact}, cpu_target: ${cpuTarget || 'default'}`);
     if (finished) {
         core.setOutput('finished', true);
         return;
     }
 
     const artifact = new DefaultArtifactClient();
-    const artifactName = x86 ? 'build-artifact-x86' : (arm ? 'build-artifact-arm' : 'build-artifact');
+    const artifactName = (x86 ? 'build-artifact-x86' : (arm ? 'build-artifact-arm' : 'build-artifact')) + cpuSuffix;
 
     if (from_artifact) {
         await exec.exec(process.execPath, [`${import.meta.dirname}\\download.js`, artifactName,
@@ -35,6 +38,8 @@ async function run() {
         args.push('--x86')
     if (arm)
         args.push('--arm')
+    if (cpuTarget)
+        args.push('--cpu-target', cpuTarget)
     await exec.exec('python', ['-m', 'pip', 'install', 'httplib2==0.22.0', 'clang==21.1.7'], {
         cwd: 'C:\\ungoogled-chromium-windows',
         ignoreReturnCode: true
@@ -48,7 +53,7 @@ async function run() {
         const globber = await glob.create('C:\\ungoogled-chromium-windows\\build\\ungoogled-chromium*',
             {matchDirectories: false});
         let packageList = await globber.glob();
-        const finalArtifactName = x86 ? 'chromium-x86' : (arm ? 'chromium-arm' : 'chromium');
+        const finalArtifactName = (x86 ? 'chromium-x86' : (arm ? 'chromium-arm' : 'chromium')) + cpuSuffix;
         for (let i = 0; i < 5; ++i) {
             try {
                 await artifact.deleteArtifact(finalArtifactName);

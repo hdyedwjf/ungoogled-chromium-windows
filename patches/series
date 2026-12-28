@@ -23,4 +23,4 @@ ungoogled-chromium/windows/windows-fix-missing-includes.patch
 ungoogled-chromium/windows/windows-fix-unsupported-llvm-flags.patch
 ungoogled-chromium/windows/windows-fix-python.patch
 ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
-ungoogled-chromium/windows/windows-target-tigerlake.patch
+ungoogled-chromium/windows/windows-cpu-target.patch
