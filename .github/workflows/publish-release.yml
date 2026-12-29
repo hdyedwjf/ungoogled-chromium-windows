@@ -6,6 +6,8 @@ on:
       - build-x64
       - build-x86
       - build-arm
+      - build-custom-x64
+      - build-custom-x64-mtune
     types:
       - completed
 
@@ -19,16 +21,21 @@ concurrency:
 
 jobs:
   resolve-release-context:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     outputs:
       ready: ${{ steps.context.outputs.ready }}
+      is_custom_run: ${{ steps.context.outputs.is_custom_run }}
       publishable: ${{ steps.runs.outputs.publishable }}
       target_tag: ${{ steps.context.outputs.target_tag }}
       target_sha: ${{ steps.context.outputs.target_sha }}
       x64_run_id: ${{ steps.runs.outputs.x64_run_id }}
       x86_run_id: ${{ steps.runs.outputs.x86_run_id }}
       arm_run_id: ${{ steps.runs.outputs.arm_run_id }}
+      custom_x64_run_id: ${{ steps.runs.outputs.custom_x64_run_id }}
+      custom_x64_artifact: ${{ steps.runs.outputs.custom_x64_artifact }}
+      custom_x64_mtune_run_id: ${{ steps.runs.outputs.custom_x64_mtune_run_id }}
+      custom_x64_mtune_artifact: ${{ steps.runs.outputs.custom_x64_mtune_artifact }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -48,8 +55,11 @@ jobs:
           WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           WORKFLOW_RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          WORKFLOW_RUN_NAME: ${{ github.event.workflow_run.name }}
+          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
+          is_custom_run=false
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             if [ "$DISPATCH_REF_TYPE" != "tag" ]; then
@@ -66,8 +76,38 @@ jobs:
               exit 0
             fi
 
+            case "$WORKFLOW_RUN_NAME" in
+              "build-custom-x64" | "build-custom-x64-mtune")
+                is_custom_run=true
+                if [ "$WORKFLOW_RUN_EVENT" != "workflow_dispatch" ] && [ "$WORKFLOW_RUN_EVENT" != "push" ]; then
+                  echo "Custom build run was not manually dispatched; skipping publish."
+                  echo "ready=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+                ;;
+              *)
+                if [ "$WORKFLOW_RUN_EVENT" != "push" ]; then
+                  echo "Upstream run was not triggered from a tag push; skipping publish."
+                  echo "ready=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+                ;;
+            esac
+
             target_sha="$WORKFLOW_RUN_HEAD_SHA"
             candidate_tag="$WORKFLOW_RUN_HEAD_BRANCH"
+
+            if [ "$is_custom_run" = "true" ] && { [ -z "$candidate_tag" ] || ! git rev-parse -q --verify "refs/tags/$candidate_tag" >/dev/null; }; then
+              # Custom builds are usually dispatched from a branch. If that
+              # commit has a single release tag, use that tag.
+              matching_tags=()
+              while IFS= read -r tag_name; do
+                [ -n "$tag_name" ] && matching_tags+=("$tag_name")
+              done < <(git tag --points-at "$target_sha")
+              if [ "${#matching_tags[@]}" -eq 1 ]; then
+                candidate_tag="${matching_tags[0]}"
+              fi
+            fi
 
             if [ -z "$candidate_tag" ] || ! git rev-parse -q --verify "refs/tags/$candidate_tag" >/dev/null; then
               echo "Upstream run was not triggered from a tag ref; skipping publish."
@@ -86,6 +126,7 @@ jobs:
           fi
 
           echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "is_custom_run=$is_custom_run" >> "$GITHUB_OUTPUT"
           echo "target_tag=$target_tag" >> "$GITHUB_OUTPUT"
           echo "target_sha=$target_sha" >> "$GITHUB_OUTPUT"
           echo "Resolved tag: $target_tag"
@@ -99,21 +140,25 @@ jobs:
           TARGET_SHA: ${{ steps.context.outputs.target_sha }}
         with:
           script: |
-            const workflows = [
+            const requiredWorkflows = [
               { key: 'x64', file: 'build-x64.yml' },
               { key: 'x86', file: 'build-x86.yml' },
               { key: 'arm', file: 'build-arm.yml' },
             ];
+            const customWorkflows = [
+              { key: 'custom_x64', file: 'build-custom.yml' },
+              { key: 'custom_x64_mtune', file: 'build-custom-tune.yml' },
+            ];
             const targetSha = process.env.TARGET_SHA;
             const outputs = { publishable: 'true' };
 
-            for (const workflow of workflows) {
+            const findSuccessfulRuns = async (workflowFile, eventFilter) => {
               const matches = [];
               for (let page = 1; page <= 10; page++) {
                 const { data } = await github.rest.actions.listWorkflowRuns({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
-                  workflow_id: workflow.file,
+                  workflow_id: workflowFile,
                   per_page: 100,
                   page,
                   status: 'completed',
@@ -122,7 +167,7 @@ jobs:
                 matches.push(...data.workflow_runs.filter((run) =>
                   run.head_sha === targetSha &&
                   run.conclusion === 'success' &&
-                  run.event === 'push'
+                  eventFilter(run)
                 ));
 
                 if (data.workflow_runs.length < 100) {
@@ -131,6 +176,11 @@ jobs:
               }
 
               matches.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+              return matches;
+            };
+
+            for (const workflow of requiredWorkflows) {
+              const matches = await findSuccessfulRuns(workflow.file, (run) => run.event === 'push');
               const latest = matches[0];
               if (!latest) {
                 core.info(`No successful run found for ${workflow.file} at ${targetSha}`);
@@ -140,6 +190,39 @@ jobs:
 
               core.info(`Using ${workflow.file} run ${latest.id} from ${latest.created_at}`);
               outputs[`${workflow.key}_run_id`] = String(latest.id);
+            }
+
+            for (const workflow of customWorkflows) {
+              const matches = await findSuccessfulRuns(workflow.file, (run) =>
+                run.event === 'workflow_dispatch' || run.event === 'push'
+              );
+              let selectedRun = null;
+              let selectedArtifact = null;
+              for (const run of matches) {
+                const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: run.id,
+                  per_page: 100,
+                });
+                const artifacts = data.artifacts
+                  .filter((artifact) => !artifact.expired && artifact.name.startsWith('chromium'))
+                  .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+                if (artifacts.length > 0) {
+                  selectedRun = run;
+                  selectedArtifact = artifacts[0];
+                  break;
+                }
+              }
+
+              if (!selectedRun) {
+                core.info(`No successful ${workflow.file} artifact found at ${targetSha}; skipping`);
+                continue;
+              }
+
+              core.info(`Using ${workflow.file} run ${selectedRun.id} artifact ${selectedArtifact.name}`);
+              outputs[`${workflow.key}_run_id`] = String(selectedRun.id);
+              outputs[`${workflow.key}_artifact`] = selectedArtifact.name;
             }
 
             for (const [name, value] of Object.entries(outputs)) {
@@ -178,6 +261,26 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ needs.resolve-release-context.outputs.arm_run_id }}
 
+      - name: Download custom x64 package
+        if: ${{ needs.resolve-release-context.outputs.custom_x64_artifact != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.resolve-release-context.outputs.custom_x64_artifact }}
+          path: artifacts/custom-x64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve-release-context.outputs.custom_x64_run_id }}
+
+      - name: Download custom x64 mtune package
+        if: ${{ needs.resolve-release-context.outputs.custom_x64_mtune_artifact != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.resolve-release-context.outputs.custom_x64_mtune_artifact }}
+          path: artifacts/custom-x64-mtune
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve-release-context.outputs.custom_x64_mtune_run_id }}
+
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
@@ -191,7 +294,7 @@ jobs:
     needs:
       - resolve-release-context
       - publish-release
-    if: ${{ needs.resolve-release-context.outputs.ready == 'true' && needs.resolve-release-context.outputs.publishable == 'true' }}
+    if: ${{ needs.resolve-release-context.outputs.ready == 'true' && needs.resolve-release-context.outputs.publishable == 'true' && needs.resolve-release-context.outputs.is_custom_run != 'true' }}
     runs-on: ubuntu-slim
     env:
       # Pinned: komac 2.17.x drops the previous manifest's installer settings
@@ -220,7 +323,7 @@ jobs:
     needs:
       - resolve-release-context
       - publish-release
-    if: ${{ needs.resolve-release-context.outputs.ready == 'true' && needs.resolve-release-context.outputs.publishable == 'true' }}
+    if: ${{ needs.resolve-release-context.outputs.ready == 'true' && needs.resolve-release-context.outputs.publishable == 'true' && needs.resolve-release-context.outputs.is_custom_run != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout ungoogled-chromium-windows
