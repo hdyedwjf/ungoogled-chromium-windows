@@ -156,6 +156,12 @@ def main():
         default='',
         help=('x86-64 microarchitecture for -march and Rust -Ctarget-cpu '
               '(e.g. ivybridge, alderlake, tigerlake, znver4). x64 builds only'))
+    parser.add_argument(
+        '--cpu-tune',
+        dest='cpu_tune',
+        default='',
+        help=('x86-64 microarchitecture for Clang -mtune only, keeping the '
+              'baseline ISA (e.g. ivybridge). x64 builds only'))
     args = parser.parse_args()
 
     cpu_target = args.cpu_target.strip()
@@ -165,6 +171,16 @@ def main():
         parser.error('--cpu-target is only supported for x64 builds')
     if cpu_target and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', cpu_target):
         parser.error('Invalid --cpu-target: {!r}'.format(args.cpu_target))
+
+    cpu_tune = args.cpu_tune.strip()
+    if cpu_tune == 'baseline':
+        cpu_tune = ''
+    if cpu_tune and (args.x86 or args.arm):
+        parser.error('--cpu-tune is only supported for x64 builds')
+    if cpu_tune and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', cpu_tune):
+        parser.error('Invalid --cpu-tune: {!r}'.format(args.cpu_tune))
+    if cpu_target and cpu_tune:
+        parser.error('--cpu-target and --cpu-tune are mutually exclusive')
 
     # Set common variables
     source_tree = _ROOT_DIR / 'build' / 'src'
@@ -310,10 +326,13 @@ def main():
             windows_flags = windows_flags.replace('x64', 'arm64')
         if args.tarball:
             windows_flags += '\nchrome_pgo_phase=0\n'
-        if cpu_target:
+        if cpu_target or cpu_tune:
             # Tune target code while keeping host tools (mksnapshot, torque,
             # protoc, Rust build scripts) on the baseline win_clang_x64 toolchain.
-            windows_flags += '\nchrome_cpu_target="{}"\n'.format(cpu_target)
+            if cpu_target:
+                windows_flags += '\nchrome_cpu_target="{}"\n'.format(cpu_target)
+            if cpu_tune:
+                windows_flags += '\nchrome_cpu_tune="{}"\n'.format(cpu_tune)
             windows_flags += 'custom_toolchain="//build/toolchain/win:win_clang_x64_cpu_target"\n'
             windows_flags += 'v8_snapshot_toolchain="//build/toolchain/win:win_clang_x64"\n'
         # Point V8 metagen at the local libclang and Python cindex bindings

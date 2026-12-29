@@ -1,0 +1,131 @@
+diff --git a/build/config/compiler/compiler.gni b/build/config/compiler/compiler.gni
+index ff086fa..1f7942c 100644
+--- a/build/config/compiler/compiler.gni
++++ b/build/config/compiler/compiler.gni
+@@ -31,6 +31,11 @@ declare_args() {
+   # Host toolchains override this to keep build-time tools on baseline x86-64.
+   chrome_cpu_target = ""
+ 
++  # Optional x86-64 scheduling tuning for target C/C++ code. Unlike
++  # chrome_cpu_target this only adds -mtune and keeps the baseline ISA.
++  # Host toolchains override this to keep build-time tools un-tuned.
++  chrome_cpu_tune = ""
++
+   if (!is_win && !is_mac && !is_ios) {
+     # Link using a non-lld linker (e.g., mold or wild). See https://crbug.com/40208899
+     experimental_linker_path = ""
+diff --git a/build/toolchain/win/BUILD.gn b/build/toolchain/win/BUILD.gn
+index 0f406f4..1c8c4bd 100644
+--- a/build/toolchain/win/BUILD.gn
++++ b/build/toolchain/win/BUILD.gn
+@@ -35,6 +35,7 @@ if (target_cpu == "x86" || target_cpu == "x64") {
+     toolchain_arch = "x86"
+     toolchain_args = {
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+     }
+   }
+ 
+@@ -44,6 +45,7 @@ if (target_cpu == "x86" || target_cpu == "x64") {
+     toolchain_arch = "x64"
+     toolchain_args = {
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+     }
+   }
+ 
+@@ -55,6 +57,7 @@ if (target_cpu == "x86" || target_cpu == "x64") {
+       toolchain_arch = "x64"
+       toolchain_args = {
+         chrome_cpu_target = chrome_cpu_target
++        chrome_cpu_tune = chrome_cpu_tune
+       }
+     }
+   }
+@@ -65,6 +68,7 @@ if (target_cpu == "arm64") {
+     toolchain_arch = "arm64"
+     toolchain_args = {
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+     }
+   }
+ 
+@@ -73,6 +77,7 @@ if (target_cpu == "arm64") {
+     toolchain_arch = "x64"
+     toolchain_args = {
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+     }
+   }
+ }
+@@ -107,6 +112,7 @@ if (target_os == "winuwp") {
+       current_cpu = target_cpu
+       is_clang = false
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+     }
+   }
+ }
+diff --git a/build/toolchain/win/toolchain.gni b/build/toolchain/win/toolchain.gni
+index 0f5c32c..f32d6af 100644
+--- a/build/toolchain/win/toolchain.gni
++++ b/build/toolchain/win/toolchain.gni
+@@ -65,6 +65,15 @@ template("msvc_toolchain") {
+       }
+     }
+ 
++    toolchain_tune_flags = ""
++    if (toolchain_is_clang && toolchain_args.current_os == "win" &&
++        toolchain_args.current_cpu == "x64") {
++      toolchain_cpu_tune = toolchain_args.chrome_cpu_tune
++      if (toolchain_cpu_tune != "") {
++        toolchain_tune_flags = "-mtune=$toolchain_cpu_tune "
++      }
++    }
++
+     # When the invoker has explicitly overridden cc_wrapper in the
+     # toolchain args, use those values, otherwise default to the global one.
+     # This works because the only reasonable override that toolchains might
+@@ -240,7 +249,7 @@ template("msvc_toolchain") {
+       # comes immediately after /c.
+       # {{output}} may contain additional outputs, so use $output instead of
+       # {{output}} in command.
+-      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /nologo $show_includes $sys_include_flags$toolchain_arch_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_c}}${module_name_flag} /Fo$output /Fd\"$pdbname\""
++      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /nologo $show_includes $sys_include_flags$toolchain_arch_flags$toolchain_tune_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_c}}${module_name_flag} /Fo$output /Fd\"$pdbname\""
+     }
+ 
+     tool("cxx_module") {
+@@ -249,7 +258,7 @@ template("msvc_toolchain") {
+       depsformat = "msvc"
+       description = "CXX_MODULE {{output}}"
+       outputs = [ output ]
+-      command = "$env_wrapper$cl /Fo$output /nologo $show_includes $sys_include_flags$toolchain_arch_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} {{module_deps_no_self}} -fmodule-name=\"{{cc_module_name}}\" /Fd\"$pdbname\" /c -x c++ -Xclang -emit-module {{source}}"
++      command = "$env_wrapper$cl /Fo$output /nologo $show_includes $sys_include_flags$toolchain_arch_flags$toolchain_tune_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} {{module_deps_no_self}} -fmodule-name=\"{{cc_module_name}}\" /Fd\"$pdbname\" /c -x c++ -Xclang -emit-module {{source}}"
+     }
+ 
+     tool("cxx") {
+@@ -268,7 +277,7 @@ template("msvc_toolchain") {
+       # comes immediately after /c.
+       # {{output}} may contain additional outputs, so use $output instead of
+       # {{output}} in command.
+-      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /Fo$output /nologo $show_includes $sys_include_flags$toolchain_arch_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} /TP {{module_deps}}${module_name_flag} /Fd\"$pdbname\""
++      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /Fo$output /nologo $show_includes $sys_include_flags$toolchain_arch_flags$toolchain_tune_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} /TP {{module_deps}}${module_name_flag} /Fd\"$pdbname\""
+     }
+ 
+     tool("rc") {
+@@ -727,6 +736,7 @@ template("msvc_rust_host_build_tools_toolchain") {
+       # Build scripts and proc macros execute on the build machine, so never
+       # tune them to the target microarchitecture.
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+ 
+       # The host build tools are static release builds to make the Chromium
+       # build faster. They do not need PGO etc, so no official builds.
+@@ -940,6 +950,7 @@ template("win_toolchains") {
+       current_os = "win"
+       current_cpu = rust_host_toolchain_arch
+       chrome_cpu_target = ""
++      chrome_cpu_tune = ""
+     }
+   }
+ 

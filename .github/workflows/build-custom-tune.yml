@@ -1,0 +1,37 @@
+name: build-custom-x64-mtune
+on:
+  workflow_dispatch:
+    inputs:
+      cpu_tune:
+        description: 'x86-64 microarchitecture for -mtune only (no -march; keeps baseline ISA)'
+        required: true
+        default: 'ivybridge'
+        type: choice
+        options:
+          - ivybridge
+          - alderlake
+          - tigerlake
+          - znver4
+          - baseline
+      runner:
+        description: >-
+          Runner label. Host build tools stay on baseline x86-64, so a
+          GitHub-hosted windows-2022 runner can build any target; set this to
+          a self-hosted runner label if preferred.
+        required: false
+        default: 'windows-2022'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-custom-tune-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      cpu_tune: ${{ inputs.cpu_tune }}
+      runs_on: ${{ inputs.runner }}

@@ -15,8 +15,15 @@ async function run() {
     const arm = core.getBooleanInput('arm', {required: false})
     const cpuTargetInput = core.getInput('cpu_target', {required: false}).trim();
     const cpuTarget = cpuTargetInput.toLowerCase() === 'baseline' ? '' : cpuTargetInput;
-    const cpuSuffix = cpuTarget ? `-${cpuTarget.replace(/[^A-Za-z0-9._-]+/g, '-')}` : '';
-    console.log(`finished: ${finished}, artifact: ${from_artifact}, cpu_target: ${cpuTarget || 'default'}`);
+    const cpuTuneInput = core.getInput('cpu_tune', {required: false}).trim();
+    const cpuTune = cpuTuneInput.toLowerCase() === 'baseline' ? '' : cpuTuneInput;
+    if (cpuTarget && cpuTune) {
+        throw new Error('cpu_target and cpu_tune are mutually exclusive');
+    }
+    const cpuSuffix = cpuTarget
+        ? `-${cpuTarget.replace(/[^A-Za-z0-9._-]+/g, '-')}`
+        : (cpuTune ? `-${cpuTune.replace(/[^A-Za-z0-9._-]+/g, '-')}-mtune` : '');
+    console.log(`finished: ${finished}, artifact: ${from_artifact}, cpu_target: ${cpuTarget || 'default'}, cpu_tune: ${cpuTune || 'default'}`);
     if (finished) {
         core.setOutput('finished', true);
         return;
@@ -40,6 +47,8 @@ async function run() {
         args.push('--arm')
     if (cpuTarget)
         args.push('--cpu-target', cpuTarget)
+    if (cpuTune)
+        args.push('--cpu-tune', cpuTune)
     await exec.exec('python', ['-m', 'pip', 'install', 'httplib2==0.22.0', 'clang==21.1.7'], {
         cwd: 'C:\\ungoogled-chromium-windows',
         ignoreReturnCode: true

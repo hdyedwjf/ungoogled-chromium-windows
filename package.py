@@ -60,12 +60,31 @@ def _get_cpu_target(build_outputs):
                     break
     return _cached_cpu_target
 
+_cached_cpu_tune = None
+
+def _get_cpu_tune(build_outputs):
+    global _cached_cpu_tune
+    if _cached_cpu_tune is None:
+        _cached_cpu_tune = ''
+        with open(build_outputs / 'args.gn', 'r', encoding=ENCODING) as f:
+            for line in f:
+                match = re.match(r'\s*chrome_cpu_tune\s*=\s*"([^"]*)"', line)
+                if match:
+                    _cached_cpu_tune = match.group(1)
+                    break
+    return _cached_cpu_tune
+
 def _get_arch_tag(build_outputs):
     arch = _get_target_cpu(build_outputs)
     cpu_target = _get_cpu_target(build_outputs)
     if cpu_target:
         cpu_target = re.sub(r'[^A-Za-z0-9._-]+', '_', cpu_target)
         arch = '{}_{}'.format(arch, cpu_target)
+    else:
+        cpu_tune = _get_cpu_tune(build_outputs)
+        if cpu_tune:
+            cpu_tune = re.sub(r'[^A-Za-z0-9._-]+', '_', cpu_tune)
+            arch = '{}_{}_mtune'.format(arch, cpu_tune)
     return arch
 
 def main():

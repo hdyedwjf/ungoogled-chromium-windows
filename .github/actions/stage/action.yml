@@ -19,6 +19,10 @@ inputs:
     description: x86-64 microarchitecture target (empty or "baseline" for default)
     required: false
     default: ''
+  cpu_tune:
+    description: x86-64 microarchitecture for -mtune only (empty or "baseline" for default)
+    required: false
+    default: ''
 outputs:
   finished:
     description: If a previous stage already finished the build, the stage will set all output variables to the input ones and exit
