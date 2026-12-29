@@ -90,7 +90,7 @@ index 860b6af..0f406f4 100644
    }
  }
 diff --git a/build/toolchain/win/toolchain.gni b/build/toolchain/win/toolchain.gni
-index 9b32ec8..9611ace 100644
+index 9b32ec8..0f5c32c 100644
 --- a/build/toolchain/win/toolchain.gni
 +++ b/build/toolchain/win/toolchain.gni
 @@ -52,6 +52,19 @@ template("msvc_toolchain") {
@@ -98,9 +98,9 @@ index 9b32ec8..9611ace 100644
      }
  
 +    # Apply the selected x86-64 microarchitecture before target cflags are
-+    # appended. Per-file ISA overrides in Chromium's BUILD.gn files use
-+    # /clang:-march=<cpu> (or additive -m flags), which take precedence over
-+    # this -march.
++    # appended. Per-file ISA requirements in Chromium's BUILD.gn files add
++    # individual -m<feature> flags for custom targets, so this -march stays
++    # in effect for tuning.
 +    toolchain_arch_flags = ""
 +    if (toolchain_is_clang && toolchain_args.current_os == "win" &&
 +        toolchain_args.current_cpu == "x64") {
@@ -160,40 +160,55 @@ index 9b32ec8..9611ace 100644
    }
  
 diff --git a/skia/BUILD.gn b/skia/BUILD.gn
-index 773cc9c..5825b65 100644
+index 773cc9c..99e0276 100644
 --- a/skia/BUILD.gn
 +++ b/skia/BUILD.gn
-@@ -1016,7 +1016,9 @@ set_defaults("skia_source_set") {
+@@ -1016,7 +1016,15 @@ set_defaults("skia_source_set") {
  }
  
  config("skia_avx512_flags") {
 -  if (is_win) {
-+  if (is_win && is_clang) {
-+    cflags = [ "/clang:-march=skylake-avx512" ]
++  if (is_win && is_clang && chrome_cpu_target != "") {
++    cflags = [
++      "/clang:-mavx512f",
++      "/clang:-mavx512cd",
++      "/clang:-mavx512bw",
++      "/clang:-mavx512dq",
++      "/clang:-mavx512vl",
++    ]
 +  } else if (is_win) {
      cflags = [ "/arch:AVX512" ]
    } else {
      cflags = [
-@@ -1079,6 +1081,8 @@ if (current_cpu == "x86" || current_cpu == "x64") {
+@@ -1079,6 +1087,14 @@ if (current_cpu == "x86" || current_cpu == "x64") {
          "-mf16c",
          "-mfma",
        ]
-+    } else if (is_clang) {
-+      cflags = [ "/clang:-march=haswell" ]
++    } else if (is_clang && chrome_cpu_target != "") {
++      cflags = [
++        "/clang:-mavx2",
++        "/clang:-mbmi",
++        "/clang:-mbmi2",
++        "/clang:-mf16c",
++        "/clang:-mfma",
++      ]
      } else {
        cflags = [ "/arch:AVX2" ]
      }
-@@ -1192,6 +1196,8 @@ if (current_cpu == "x64") {
+@@ -1192,6 +1208,11 @@ if (current_cpu == "x64") {
          "-mavx2",
          "-mf16c",
        ]
-+    } else if (is_clang) {
-+      cflags = [ "/clang:-march=haswell" ]
++    } else if (is_clang && chrome_cpu_target != "") {
++      cflags = [
++        "/clang:-mavx2",
++        "/clang:-mf16c",
++      ]
      } else {
        cflags = [ "/arch:AVX2" ]
      }
 diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
-index cab74e3..b3db065 100644
+index cab74e3..0947321 100644
 --- a/third_party/blink/renderer/platform/BUILD.gn
 +++ b/third_party/blink/renderer/platform/BUILD.gn
 @@ -2751,7 +2751,9 @@ if (current_cpu == "x86" || current_cpu == "x64") {
@@ -201,71 +216,93 @@ index cab74e3..b3db065 100644
      ]
      public_deps = [ ":blink_platform_public_deps" ]
 -    if (is_win) {
-+    if (is_win && is_clang) {
-+      cflags = [ "/clang:-march=sandybridge" ]
++    if (is_win && is_clang && chrome_cpu_target != "") {
++      cflags = [ "/clang:-mavx" ]
 +    } else if (is_win) {
        cflags = [ "/arch:AVX" ]
      } else {
        cflags = [ "-mavx" ]
 diff --git a/third_party/libaom/BUILD.gn b/third_party/libaom/BUILD.gn
-index 6684526..0f24c80 100644
+index 6684526..13586be 100644
 --- a/third_party/libaom/BUILD.gn
 +++ b/third_party/libaom/BUILD.gn
-@@ -175,7 +175,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+@@ -4,6 +4,7 @@
+ 
+ import("//build/buildflag_header.gni")
+ import("//build/config/arm.gni")
++import("//build/config/compiler/compiler.gni")
+ import("//testing/libfuzzer/fuzzer_test.gni")
+ import("//testing/test.gni")
+ import("//third_party/libaom/libaom_srcs.gni")
+@@ -175,7 +176,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
      configs += [ "//build/config/compiler:no_chromium_code" ]
      configs += [ ":libaom_config" ]
      configs -= [ "//build/config/compiler:default_init_stack_vars" ]
 -    if (is_win) {
-+    if (is_win && is_clang) {
-+      cflags = [ "/clang:-march=sandybridge" ]
++    if (is_win && is_clang && chrome_cpu_target != "") {
++      cflags = [ "/clang:-mavx" ]
 +    } else if (is_win) {
        cflags = [ "/arch:AVX" ]
      } else {
        cflags = [ "-mavx" ]
-@@ -189,7 +191,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+@@ -189,7 +192,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
      configs += [ "//build/config/compiler:no_chromium_code" ]
      configs += [ ":libaom_config" ]
      configs -= [ "//build/config/compiler:default_init_stack_vars" ]
 -    if (is_win) {
-+    if (is_win && is_clang) {
-+      cflags = [ "/clang:-march=haswell" ]
++    if (is_win && is_clang && chrome_cpu_target != "") {
++      cflags = [ "/clang:-mavx2" ]
 +    } else if (is_win) {
        cflags = [ "/arch:AVX2" ]
      } else {
        cflags = [ "-mavx2" ]
 diff --git a/third_party/libvpx/BUILD.gn b/third_party/libvpx/BUILD.gn
-index 9a94190..4ddb375 100644
+index 9a94190..7539237 100644
 --- a/third_party/libvpx/BUILD.gn
 +++ b/third_party/libvpx/BUILD.gn
-@@ -247,7 +247,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+@@ -5,6 +5,7 @@
+ import("//build/buildflag_header.gni")
+ import("//build/config/arm.gni")
+ import("//build/config/chrome_build.gni")
++import("//build/config/compiler/compiler.gni")
+ import("//testing/test.gni")
+ import("//third_party/libvpx/libvpx_srcs.gni")
+ import("//third_party/libvpx/libvpx_test_srcs.gni")
+@@ -247,7 +248,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
      configs -= [ "//build/config/compiler:chromium_code" ]
      configs += [ "//build/config/compiler:no_chromium_code" ]
      configs += [ ":libvpx_config" ]
 -    if (is_win) {
-+    if (is_win && is_clang) {
-+      cflags = [ "/clang:-march=sandybridge" ]
++    if (is_win && is_clang && chrome_cpu_target != "") {
++      cflags = [ "/clang:-mavx" ]
 +    } else if (is_win) {
        cflags = [ "/arch:AVX" ]
      } else {
        cflags = [ "-mavx" ]
-@@ -264,7 +266,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+@@ -264,7 +267,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
      configs -= [ "//build/config/compiler:chromium_code" ]
      configs += [ "//build/config/compiler:no_chromium_code" ]
      configs += [ ":libvpx_config" ]
 -    if (is_win) {
-+    if (is_win && is_clang) {
-+      cflags = [ "/clang:-march=haswell" ]
++    if (is_win && is_clang && chrome_cpu_target != "") {
++      cflags = [ "/clang:-mavx2" ]
 +    } else if (is_win) {
        cflags = [ "/arch:AVX2" ]
      } else {
        cflags = [ "-mavx2" ]
-@@ -281,7 +285,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+@@ -281,7 +286,15 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
      configs -= [ "//build/config/compiler:chromium_code" ]
      configs += [ "//build/config/compiler:no_chromium_code" ]
      configs += [ ":libvpx_config" ]
 -    if (is_win) {
-+    if (is_win && is_clang) {
-+      cflags = [ "/clang:-march=skylake-avx512" ]
++    if (is_win && is_clang && chrome_cpu_target != "") {
++      cflags = [
++        "/clang:-mavx512f",
++        "/clang:-mavx512cd",
++        "/clang:-mavx512bw",
++        "/clang:-mavx512dq",
++        "/clang:-mavx512vl",
++      ]
 +    } else if (is_win) {
        # clang-cl does not accept this flag.
        # https://bugs.chromium.org/p/chromium/issues/detail?id=783370
