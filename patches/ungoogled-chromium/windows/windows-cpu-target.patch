@@ -1,3 +1,5 @@
+diff --git a/build/config/compiler/BUILD.gn b/build/config/compiler/BUILD.gn
+index 8c3aaeb..fa1e7e5 100644
 --- a/build/config/compiler/BUILD.gn
 +++ b/build/config/compiler/BUILD.gn
 @@ -968,6 +968,11 @@ config("compiler") {
@@ -12,6 +14,8 @@
    rustflags += [
      # By default Rust passes `-nodefaultlibs` to the linker, however this
      # conflicts with our `--unwind=none` flag for Android dylibs, as the latter
+diff --git a/build/config/compiler/compiler.gni b/build/config/compiler/compiler.gni
+index a312b04..ff086fa 100644
 --- a/build/config/compiler/compiler.gni
 +++ b/build/config/compiler/compiler.gni
 @@ -27,6 +27,10 @@ if (is_apple) {
@@ -25,26 +29,17 @@
    if (!is_win && !is_mac && !is_ios) {
      # Link using a non-lld linker (e.g., mold or wild). See https://crbug.com/40208899
      experimental_linker_path = ""
---- a/build/config/win/BUILD.gn
-+++ b/build/config/win/BUILD.gn
-@@ -120,7 +120,12 @@ config("compiler") {
-     # microarchitecture. MSVC only supports a subset of architectures, and the
-     # next step after SSE2 will be AVX.
-     if (current_cpu == "x86" || current_cpu == "x64") {
--      cflags += [ "-msse3" ]
-+      if (current_cpu == "x64" && chrome_cpu_target != "" &&
-+          is_a_target_toolchain && !toolchain_for_rust_host_build_tools) {
-+        cflags += [ "-march=$chrome_cpu_target" ]
-+      } else {
-+        cflags += [ "-msse3" ]
-+      }
-     }
- 
-     # Enable ANSI escape codes if something emulating them is around (cmd.exe
+diff --git a/build/toolchain/win/BUILD.gn b/build/toolchain/win/BUILD.gn
+index 860b6af..0f406f4 100644
 --- a/build/toolchain/win/BUILD.gn
 +++ b/build/toolchain/win/BUILD.gn
-@@ -35,8 +35,22 @@ if (target_cpu == "x86" || target_cpu == "x64") {
+@@ -33,20 +33,47 @@ if (current_toolchain == default_toolchain) {
+ if (target_cpu == "x86" || target_cpu == "x64") {
+   win_toolchains("x86") {
      toolchain_arch = "x86"
++    toolchain_args = {
++      chrome_cpu_target = ""
++    }
    }
  
 +  # On x64 builds this toolchain is also the host toolchain. Keep tools built
@@ -62,12 +57,19 @@
 +    # overrides it to an empty string for host tools.
 +    win_toolchains("x64_cpu_target") {
 +      toolchain_arch = "x64"
++      toolchain_args = {
++        chrome_cpu_target = chrome_cpu_target
++      }
 +    }
    }
  }
  
-@@ -45,8 +59,12 @@ if (target_cpu == "arm64") {
+ if (target_cpu == "arm64") {
+   win_toolchains("arm64") {
      toolchain_arch = "arm64"
++    toolchain_args = {
++      chrome_cpu_target = ""
++    }
    }
  
 +  # This x64 toolchain is only used for host tools.
@@ -79,9 +81,66 @@
    }
  }
  
+@@ -79,6 +106,7 @@ if (target_os == "winuwp") {
+       current_os = "winuwp"
+       current_cpu = target_cpu
+       is_clang = false
++      chrome_cpu_target = ""
+     }
+   }
+ }
+diff --git a/build/toolchain/win/toolchain.gni b/build/toolchain/win/toolchain.gni
+index 9b32ec8..9611ace 100644
 --- a/build/toolchain/win/toolchain.gni
 +++ b/build/toolchain/win/toolchain.gni
-@@ -711,6 +711,10 @@ template("msvc_rust_host_build_tools_toolchain") {
+@@ -52,6 +52,19 @@ template("msvc_toolchain") {
+       toolchain_is_clang = is_clang
+     }
+ 
++    # Apply the selected x86-64 microarchitecture before target cflags are
++    # appended. Per-file ISA overrides in Chromium's BUILD.gn files use
++    # /clang:-march=<cpu> (or additive -m flags), which take precedence over
++    # this -march.
++    toolchain_arch_flags = ""
++    if (toolchain_is_clang && toolchain_args.current_os == "win" &&
++        toolchain_args.current_cpu == "x64") {
++      toolchain_cpu_target = toolchain_args.chrome_cpu_target
++      if (toolchain_cpu_target != "") {
++        toolchain_arch_flags = "-march=$toolchain_cpu_target "
++      }
++    }
++
+     # When the invoker has explicitly overridden cc_wrapper in the
+     # toolchain args, use those values, otherwise default to the global one.
+     # This works because the only reasonable override that toolchains might
+@@ -227,7 +240,7 @@ template("msvc_toolchain") {
+       # comes immediately after /c.
+       # {{output}} may contain additional outputs, so use $output instead of
+       # {{output}} in command.
+-      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /nologo $show_includes $sys_include_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_c}}${module_name_flag} /Fo$output /Fd\"$pdbname\""
++      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /nologo $show_includes $sys_include_flags$toolchain_arch_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_c}}${module_name_flag} /Fo$output /Fd\"$pdbname\""
+     }
+ 
+     tool("cxx_module") {
+@@ -236,7 +249,7 @@ template("msvc_toolchain") {
+       depsformat = "msvc"
+       description = "CXX_MODULE {{output}}"
+       outputs = [ output ]
+-      command = "$env_wrapper$cl /Fo$output /nologo $show_includes $sys_include_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} {{module_deps_no_self}} -fmodule-name=\"{{cc_module_name}}\" /Fd\"$pdbname\" /c -x c++ -Xclang -emit-module {{source}}"
++      command = "$env_wrapper$cl /Fo$output /nologo $show_includes $sys_include_flags$toolchain_arch_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} {{module_deps_no_self}} -fmodule-name=\"{{cc_module_name}}\" /Fd\"$pdbname\" /c -x c++ -Xclang -emit-module {{source}}"
+     }
+ 
+     tool("cxx") {
+@@ -255,7 +268,7 @@ template("msvc_toolchain") {
+       # comes immediately after /c.
+       # {{output}} may contain additional outputs, so use $output instead of
+       # {{output}} in command.
+-      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /Fo$output /nologo $show_includes $sys_include_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} /TP {{module_deps}}${module_name_flag} /Fd\"$pdbname\""
++      command = "$coverage_wrapper$env_wrapper$cl /c {{source}} /Fo$output /nologo $show_includes $sys_include_flags$toolchain_arch_flags{{defines}} {{include_dirs}} {{cflags}} {{cflags_cc}} /TP {{module_deps}}${module_name_flag} /Fd\"$pdbname\""
+     }
+ 
+     tool("rc") {
+@@ -711,6 +724,10 @@ template("msvc_rust_host_build_tools_toolchain") {
        forward_variables_from(invoker.toolchain_args, "*")
        toolchain_for_rust_host_build_tools = true
  
@@ -92,3 +151,122 @@
        # The host build tools are static release builds to make the Chromium
        # build faster. They do not need PGO etc, so no official builds.
        is_debug = false
+@@ -922,6 +939,7 @@ template("win_toolchains") {
+       is_clang = true
+       current_os = "win"
+       current_cpu = rust_host_toolchain_arch
++      chrome_cpu_target = ""
+     }
+   }
+ 
+diff --git a/skia/BUILD.gn b/skia/BUILD.gn
+index 773cc9c..5825b65 100644
+--- a/skia/BUILD.gn
++++ b/skia/BUILD.gn
+@@ -1016,7 +1016,9 @@ set_defaults("skia_source_set") {
+ }
+ 
+ config("skia_avx512_flags") {
+-  if (is_win) {
++  if (is_win && is_clang) {
++    cflags = [ "/clang:-march=skylake-avx512" ]
++  } else if (is_win) {
+     cflags = [ "/arch:AVX512" ]
+   } else {
+     cflags = [
+@@ -1079,6 +1081,8 @@ if (current_cpu == "x86" || current_cpu == "x64") {
+         "-mf16c",
+         "-mfma",
+       ]
++    } else if (is_clang) {
++      cflags = [ "/clang:-march=haswell" ]
+     } else {
+       cflags = [ "/arch:AVX2" ]
+     }
+@@ -1192,6 +1196,8 @@ if (current_cpu == "x64") {
+         "-mavx2",
+         "-mf16c",
+       ]
++    } else if (is_clang) {
++      cflags = [ "/clang:-march=haswell" ]
+     } else {
+       cflags = [ "/arch:AVX2" ]
+     }
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index cab74e3..b3db065 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -2751,7 +2751,9 @@ if (current_cpu == "x86" || current_cpu == "x64") {
+       "//third_party/blink/renderer:non_test_config",
+     ]
+     public_deps = [ ":blink_platform_public_deps" ]
+-    if (is_win) {
++    if (is_win && is_clang) {
++      cflags = [ "/clang:-march=sandybridge" ]
++    } else if (is_win) {
+       cflags = [ "/arch:AVX" ]
+     } else {
+       cflags = [ "-mavx" ]
+diff --git a/third_party/libaom/BUILD.gn b/third_party/libaom/BUILD.gn
+index 6684526..0f24c80 100644
+--- a/third_party/libaom/BUILD.gn
++++ b/third_party/libaom/BUILD.gn
+@@ -175,7 +175,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+     configs += [ "//build/config/compiler:no_chromium_code" ]
+     configs += [ ":libaom_config" ]
+     configs -= [ "//build/config/compiler:default_init_stack_vars" ]
+-    if (is_win) {
++    if (is_win && is_clang) {
++      cflags = [ "/clang:-march=sandybridge" ]
++    } else if (is_win) {
+       cflags = [ "/arch:AVX" ]
+     } else {
+       cflags = [ "-mavx" ]
+@@ -189,7 +191,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+     configs += [ "//build/config/compiler:no_chromium_code" ]
+     configs += [ ":libaom_config" ]
+     configs -= [ "//build/config/compiler:default_init_stack_vars" ]
+-    if (is_win) {
++    if (is_win && is_clang) {
++      cflags = [ "/clang:-march=haswell" ]
++    } else if (is_win) {
+       cflags = [ "/arch:AVX2" ]
+     } else {
+       cflags = [ "-mavx2" ]
+diff --git a/third_party/libvpx/BUILD.gn b/third_party/libvpx/BUILD.gn
+index 9a94190..4ddb375 100644
+--- a/third_party/libvpx/BUILD.gn
++++ b/third_party/libvpx/BUILD.gn
+@@ -247,7 +247,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+     configs -= [ "//build/config/compiler:chromium_code" ]
+     configs += [ "//build/config/compiler:no_chromium_code" ]
+     configs += [ ":libvpx_config" ]
+-    if (is_win) {
++    if (is_win && is_clang) {
++      cflags = [ "/clang:-march=sandybridge" ]
++    } else if (is_win) {
+       cflags = [ "/arch:AVX" ]
+     } else {
+       cflags = [ "-mavx" ]
+@@ -264,7 +266,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+     configs -= [ "//build/config/compiler:chromium_code" ]
+     configs += [ "//build/config/compiler:no_chromium_code" ]
+     configs += [ ":libvpx_config" ]
+-    if (is_win) {
++    if (is_win && is_clang) {
++      cflags = [ "/clang:-march=haswell" ]
++    } else if (is_win) {
+       cflags = [ "/arch:AVX2" ]
+     } else {
+       cflags = [ "-mavx2" ]
+@@ -281,7 +285,9 @@ if (current_cpu == "x86" || (current_cpu == "x64" && !is_msan)) {
+     configs -= [ "//build/config/compiler:chromium_code" ]
+     configs += [ "//build/config/compiler:no_chromium_code" ]
+     configs += [ ":libvpx_config" ]
+-    if (is_win) {
++    if (is_win && is_clang) {
++      cflags = [ "/clang:-march=skylake-avx512" ]
++    } else if (is_win) {
+       # clang-cl does not accept this flag.
+       # https://bugs.chromium.org/p/chromium/issues/detail?id=783370
+       cflags = [ "/arch:AVX512" ]
